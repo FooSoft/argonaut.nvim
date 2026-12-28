@@ -10,15 +10,20 @@ Range.__index = Range
 
 local find_at_cursor
 
+-- Returns the innermost valid range around the cursor, or nil and a reason.
 local function find_closest(allow_current)
     local ranges = {}
+    local failure
     for _, brace in pairs({ '(', '[', '{', '<' }) do
         local pairing = Pairing.from_brace(brace)
         local pair = pairing:find_closest_pair(allow_current)
         if pair then
-            local range = Range.new(pair.start_cursor, pair.stop_cursor, pairing)
+            local range, reason = Range.new(pair.start_cursor, pair.stop_cursor, pairing)
             if range then
                 table.insert(ranges, range)
+            elseif brace ~= '<' and (not failure or failure.start_cursor < pair.start_cursor) then
+                -- Report the innermost rejected range; angle brackets are often operators.
+                failure = { start_cursor = pair.start_cursor, reason = reason }
             end
         end
     end
@@ -37,17 +42,27 @@ local function find_closest(allow_current)
     local pairing = Pairing.from_brace(value)
     if pairing and not cursor:is_string() and not cursor:is_comment() and not Pairing.is_operator(cursor) then
         if value == pairing.open then
-            return (find_at_cursor(cursor))
-        end
-
-        local start_cursor = pairing:find_closest(false, true)
-        if start_cursor then
-            return Range.new(start_cursor, cursor, pairing)
+            local range, reason = find_at_cursor(cursor)
+            if range then
+                return range
+            end
+            failure = failure or { reason = reason or 'no matching brace for ' .. value }
+        else
+            local start_cursor = pairing:find_closest(false, true)
+            if start_cursor then
+                local range, reason = Range.new(start_cursor, cursor, pairing)
+                if range then
+                    return range
+                end
+                failure = failure or { reason = reason }
+            end
         end
     end
+
+    return nil, failure and failure.reason or 'no brace range at cursor'
 end
 
--- The second return value marks an invalid nested range. Callers must abort
+-- A second return value is the reason a nested range is invalid. Callers must abort
 -- instead of treating its braces and commas as ordinary parent argument text.
 function find_at_cursor(start_cursor, parent_range)
     local value = start_cursor:get_value()
@@ -56,7 +71,7 @@ function find_at_cursor(start_cursor, parent_range)
         -- A comparison or shift operator is argument text, not a nested range.
         local angle = value == '<'
         if angle and Pairing.is_operator(start_cursor) then
-            return nil, false
+            return nil
         end
 
         local cursor_current = Cursor:get_current()
@@ -67,19 +82,29 @@ function find_at_cursor(start_cursor, parent_range)
 
         if not stop_cursor then
             -- An unmatched angle bracket may be a comparison operator.
-            return nil, not angle
+            if not angle then
+                return nil, string.format("unmatched '%s' on line %d", value, start_cursor.row)
+            end
+            return nil
         end
 
         if parent_range and parent_range.stop_cursor <= stop_cursor then
             -- A comparison may pair with an unrelated '>' after the parent range.
-            return nil, not angle
+            if not angle then
+                return nil, string.format("'%s' on line %d is closed outside its range", value, start_cursor.row)
+            end
+            return nil
         end
 
-        local range = Range.new(start_cursor, stop_cursor, pairing)
-        return range, range == nil and not angle
+        local range, reason = Range.new(start_cursor, stop_cursor, pairing)
+        if angle then
+            return range
+        end
+        return range, reason
     end
 end
 
+-- Returns the range, or nil and the reason it cannot be parsed.
 function Range.new(start_cursor, stop_cursor, pairing)
     assert(start_cursor < stop_cursor)
     assert(start_cursor:get_value() == pairing.open)
@@ -93,9 +118,11 @@ function Range.new(start_cursor, stop_cursor, pairing)
     }
 
     setmetatable(range, Range)
-    if range:parse() then
+    local ok, reason = range:parse()
+    if ok then
         return range
     end
+    return nil, reason
 end
 
 function Range:parse()
@@ -118,15 +145,21 @@ function Range:parse()
         return contiguous
     end
 
-    if self.stop_cursor.row - self.start_cursor.row > self:query_option('limit_rows') then
-        return false
+    local limit_rows = self:query_option('limit_rows')
+    if self.stop_cursor.row - self.start_cursor.row > limit_rows then
+        return false, string.format('range spans more than limit_rows (%d) rows', limit_rows)
     end
+    local limit_cols = self:query_option('limit_cols')
     for row = self.start_cursor.row, self.stop_cursor.row do
         local first_col = row == self.start_cursor.row and self.start_cursor.col or 1
         local last_col = row == self.stop_cursor.row and self.stop_cursor.col or #vim.fn.getline(row)
-        if last_col - first_col > self:query_option('limit_cols') then
-            return false
+        if last_col - first_col > limit_cols then
+            return false, string.format('line %d exceeds limit_cols (%d)', row, limit_cols)
         end
+    end
+
+    local multiline = function()
+        return false, string.format('argument on line %d spans lines outside a nested range', param.cells[1]:get_start_cursor().row)
     end
 
     local cursor = self.start_cursor:get_next()
@@ -135,23 +168,28 @@ function Range:parse()
 
         -- Moving a comment can turn following arguments or braces into comment text.
         if cursor:is_comment() then
-            return false
+            return false, string.format('range contains a comment on line %d', cursor.row)
         elseif cursor:is_string() then
             append_param_value(Param.new_cursor_cell(cursor))
         else
-            local range, invalid = find_at_cursor(cursor, self)
-            if invalid then
-                return false
+            local range, reason = find_at_cursor(cursor, self)
+            if reason then
+                return false, reason
             elseif range then
                 append_param_value(Param.new_range_cell(range))
                 assert(range.stop_cursor < self.stop_cursor)
                 cursor = range.stop_cursor
             elseif value == ')' or value == ']' or value == '}' then
-                return false
+                return false, string.format("unmatched '%s' on line %d", value, cursor.row)
             elseif value == ',' then
                 -- Leading/repeated commas must not silently erase empty arguments.
-                if not param or param:is_empty() or not append_param() then
-                    return false
+                if not param or param:is_empty() then
+                    return false, string.format('empty argument on line %d', cursor.row)
+                end
+                local current = param
+                if not append_param() then
+                    param = current
+                    return multiline()
                 end
             else
                 append_param_value(Param.new_cursor_cell(cursor))
@@ -162,7 +200,12 @@ function Range:parse()
     end
 
     -- Empty final content is valid for empty lists and trailing commas.
-    return append_param()
+    local current = param
+    if not append_param() then
+        param = current
+        return multiline()
+    end
+    return true
 end
 
 -- Traces describe a path from the range through its arguments/cells to a cursor.

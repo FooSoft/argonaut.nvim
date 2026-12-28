@@ -405,6 +405,151 @@ test('invalid object modes report an error', function()
     equal({ 'beginning' }, vim.fn.getcompletion('ArgonautObject b', 'cmdline'))
 end)
 
+local function notifications(run)
+    local notify, messages = vim.notify, {}
+    vim.notify = function(message)
+        table.insert(messages, message)
+    end
+    local ok, err = pcall(run)
+    vim.notify = notify
+    assert(ok, err)
+    return messages
+end
+
+local function feed(keys)
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), 'xt', false)
+end
+
+test('counts extend selections and repeat movement within the range', function()
+    local function run(mode, count, cursor, expected)
+        buffer({ 'foo(alpha, beta, gamma, delta)' }, cursor)
+        equal(true, require('argonaut').object(mode, count))
+        if type(expected) == 'string' then
+            vim.cmd('normal! d')
+            equal({ expected }, lines())
+        else
+            equal(expected, vim.api.nvim_win_get_cursor(0))
+        end
+    end
+    run('inner', 2, { 1, 11 }, 'foo(alpha, , delta)')
+    run('outer', 2, { 1, 4 }, 'foo(gamma, delta)')
+    run('outer', 2, { 1, 11 }, 'foo(alpha, delta)')
+    run('outer', 9, { 1, 11 }, 'foo(alpha)')
+    run('next', 2, { 1, 4 }, { 1, 17 })
+    run('next', 9, { 1, 4 }, { 1, 24 })
+    run('previous', 2, { 1, 24 }, { 1, 11 })
+end)
+
+test('mappings pass counts and cmd mappings keep visual mode', function()
+    buffer({ 'foo(alpha, beta, gamma)' })
+    vim.keymap.set('o', 'ia', ':<c-u>ArgonautObject inner<cr>', { buffer = true, silent = true })
+    vim.keymap.set({ 'x', 'n' }, 'gn', '<cmd>ArgonautObject next<cr>', { buffer = true })
+    vim.keymap.set('x', 'ia', '<cmd>ArgonautObject inner<cr>', { buffer = true })
+    feed('d2ia')
+    equal({ 'foo(, gamma)' }, lines())
+
+    buffer({ 'foo(alpha, beta, gamma)' })
+    feed('vgn')
+    equal('v', vim.fn.mode())
+    equal({ 1, 11 }, vim.api.nvim_win_get_cursor(0))
+    feed('<esc>')
+
+    buffer({ 'foo(alpha, beta, gamma)' }, { 1, 12 })
+    feed('veiay')
+    equal('beta', vim.fn.getreg('"'))
+end)
+
+test('swap moves arguments and keeps the cursor within the moved argument', function()
+    local argonaut = require('argonaut')
+    buffer({ 'foo(alpha, beta, gamma)' }, { 1, 5 })
+    equal(true, argonaut.swap('next'))
+    equal({ 'foo(beta, alpha, gamma)' }, lines())
+    equal({ 1, 11 }, vim.api.nvim_win_get_cursor(0))
+    equal(true, argonaut.swap('previous', 2))
+    equal({ 'foo(alpha, beta, gamma)' }, lines())
+    equal({ 1, 5 }, vim.api.nvim_win_get_cursor(0))
+
+    buffer({ 'foo(alpha, beta)' }, { 1, 12 })
+    equal(false, argonaut.swap('next'))
+    equal({ 'foo(alpha, beta)' }, lines())
+
+    buffer({ 'foo(bar(', '  x,', '  y', '), baz)' }, { 4, 3 })
+    vim.cmd('let &undolevels = &undolevels')
+    equal(true, argonaut.swap('previous'))
+    equal({ 'foo(baz, bar(', '  x,', '  y', '))' }, lines())
+    equal({ 1, 4 }, vim.api.nvim_win_get_cursor(0))
+    vim.cmd('silent undo')
+    equal({ 'foo(bar(', '  x,', '  y', '), baz)' }, lines())
+end)
+
+test('fit wraps only when the joined range is too wide', function()
+    local argonaut = require('argonaut')
+    buffer({ 'foo(', '  aaaa,', '  bbbb', ')' }, { 2, 2 })
+    equal(true, argonaut.fit())
+    equal({ 'foo(aaaa, bbbb)' }, lines())
+
+    vim.bo.textwidth = 14
+    equal(true, argonaut.fit())
+    equal({ 'foo(', '  aaaa,', '  bbbb', ')' }, lines())
+
+    buffer({ 'foo(aaaa, bbbb)' }, nil, { fit_cols = 15 })
+    vim.bo.textwidth = 10
+    equal(true, argonaut.fit())
+    equal({ 'foo(aaaa, bbbb)' }, lines())
+end)
+
+test('notify explains why a command did nothing', function()
+    local argonaut = require('argonaut')
+    local function reason(text, cursor)
+        buffer(text, cursor, { notify = true })
+        vim.bo.syntax = 'lua'
+        local messages = notifications(function()
+            equal(false, argonaut.reflow(true))
+        end)
+        equal(1, #messages)
+        return messages[1]
+    end
+    equal('argonaut: no brace range at cursor', reason({ 'foo' }, { 1, 0 }))
+    equal('argonaut: range contains a comment on line 2', reason({ 'foo(a,', '  -- c', ')' }))
+    equal('argonaut: empty argument on line 1', reason({ 'foo(a,, b)' }))
+    equal("argonaut: '[' on line 1 is closed outside its range", reason({ 'foo([a, b), c]' }))
+
+    buffer({ 'foo' }, { 1, 0 }, { notify = false })
+    equal({}, notifications(function()
+        equal(false, argonaut.reflow(true))
+    end))
+end)
+
+test('setup reports and skips invalid options', function()
+    local messages = notifications(function()
+        buffer({ 'foo(a, b)' }, nil, {
+            bogus = true,
+            brace_pad = 'yes',
+            comma_last = true,
+            limit_rows = -1,
+            by_filetype = { lua = { comma_lst = true, brace_pad = { x = true } } },
+        })
+    end)
+    equal(1, #messages)
+    for _, text in ipairs({ 'bogus: unknown option', 'brace_pad: expected a boolean', 'limit_rows: expected',
+        'by_filetype.lua.comma_lst: unknown option', 'by_filetype.lua.brace_pad["x"]' }) do
+        assert(messages[1]:find(text, 1, true), messages[1])
+    end
+    vim.bo.filetype = 'lua'
+    toggle({ 'foo(', '  a,', '  b,', ')' })
+end)
+
+test('per-brace tables without a wildcard default other braces', function()
+    buffer({ 'foo[a, b]' }, nil, { limit_rows = { ['('] = 10 } })
+    toggle({ 'foo[', '  a,', '  b', ']' })
+end)
+
+test('treesitter distinguishes comparisons from angle brackets', function()
+    buffer({ 'foo(a < b, c > d);' })
+    vim.treesitter.start(0, 'c')
+    toggle({ 'foo(', '  a < b,', '  c > d', ');' })
+end)
+
 print(string.format('\n%d passed, %d failed', passed, failed))
 if failed > 0 then
     vim.cmd('cquit 1')

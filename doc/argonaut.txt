@@ -1,0 +1,229 @@
+*argonaut.txt*  Wrap, unwrap, navigate and swap argument lists
+
+==============================================================================
+CONTENTS                                                   *argonaut-contents*
+
+    1. Introduction ............................... |argonaut-introduction|
+    2. Configuration .............................. |argonaut-configuration|
+    3. Options .................................... |argonaut-options|
+    4. Commands ................................... |argonaut-commands|
+    5. Mappings ................................... |argonaut-mappings|
+    6. Lua API .................................... |argonaut-api|
+    7. Parsing .................................... |argonaut-parsing|
+
+==============================================================================
+1. INTRODUCTION                             *argonaut* *argonaut-introduction*
+
+Argonaut manipulates function arguments, lists and dictionaries: the
+comma-separated contents of a brace range delimited by `()`, `[]`, `{}` or
+`<>`. It can wrap a range so that each argument is on its own line, unwrap it
+back onto a single line, reformat it, select and move between arguments, and
+swap arguments with their neighbors.
+
+All commands act on the innermost brace range around the cursor. A cursor on
+a brace selects the range enclosing it, or the brace's own range when there is
+no enclosing one.
+
+==============================================================================
+2. CONFIGURATION                                      *argonaut-configuration*
+
+                                                            *argonaut.setup()*
+The plugin works without configuration. Options may be changed by calling
+`setup()` with a table containing the options to override: >lua
+
+    require('argonaut').setup({
+        brace_last_indent = false,
+        brace_last_wrap = true,
+        brace_pad = false,
+        comma_last = false,
+        comma_prefix = false,
+        comma_prefix_indent = false,
+        fit_cols = 0,
+        limit_cols = 512,
+        limit_rows = 64,
+        notify = false,
+        by_filetype = {
+            go = { comma_last = true },
+        },
+    })
+<
+                                                        *argonaut-by_filetype*
+Options in a `by_filetype` table entry override the global options for
+buffers with that 'filetype'.
+
+                                                          *argonaut-per-brace*
+All options except `notify` may also be tables keyed by opening brace, where
+`*` matches every brace. Braces without an entry use the default value. The
+following configuration only pads curly braces: >lua
+
+    brace_pad = { ['{'] = true },
+<
+Unknown options and values of the wrong type are reported with a warning
+and ignored; the remaining options are still applied.
+
+==============================================================================
+3. OPTIONS                                                  *argonaut-options*
+
+brace_last_indent                               *argonaut-brace_last_indent*
+    Boolean (default: false). Indent the closing brace of a wrapped range to
+    argument depth. >
+        Foo(
+            wibble,
+            wobble
+            )
+<
+brace_last_wrap                                   *argonaut-brace_last_wrap*
+    Boolean (default: true). Place the closing brace of a wrapped range on
+    its own line. When false: >
+        Foo(
+            wibble,
+            wobble)
+<
+brace_pad                                               *argonaut-brace_pad*
+    Boolean (default: false). Pad the inside of unwrapped ranges with
+    spaces, e.g. `[ 1, 2, 3 ]`.
+
+comma_last                                             *argonaut-comma_last*
+    Boolean (default: false). Add a comma after the last argument of a
+    wrapped range.
+
+comma_prefix                                         *argonaut-comma_prefix*
+    Boolean (default: false). Place commas before arguments instead of after
+    them when wrapping. >
+        Foo(
+            wibble
+            , wobble
+        )
+<
+comma_prefix_indent                           *argonaut-comma_prefix_indent*
+    Boolean (default: false). Align the first argument with the others when
+    `comma_prefix` is used. >
+        Foo(
+              wibble
+            , wobble
+        )
+<
+fit_cols                                                 *argonaut-fit_cols*
+    Integer (default: 0). Maximum line width used by |:ArgonautFit|. When 0,
+    'textwidth' is used, or 79 if 'textwidth' is also 0.
+
+limit_cols                                             *argonaut-limit_cols*
+    Integer (default: 512). Ranges containing longer lines are not changed.
+
+limit_rows                                             *argonaut-limit_rows*
+    Integer (default: 64). Maximum number of rows to search and parse
+    around the cursor.
+
+notify                                                     *argonaut-notify*
+    Boolean (default: false). When a command leaves the text unchanged,
+    explain why with a warning, e.g. "range contains a comment on line 3".
+
+==============================================================================
+4. COMMANDS                                                *argonaut-commands*
+
+                                                             *:ArgonautToggle*
+:ArgonautToggle
+    Wrap the brace range at the cursor if it is on a single line, otherwise
+    unwrap it.
+
+                                                             *:ArgonautReflow*
+:ArgonautReflow
+    Reformat the brace range at the cursor according to the current options,
+    keeping it wrapped or unwrapped.
+
+                                                                *:ArgonautFit*
+:ArgonautFit
+    Unwrap the brace range at the cursor if every resulting line fits within
+    |argonaut-fit_cols| display columns, otherwise wrap it.
+
+                                                             *:ArgonautObject*
+:[count]ArgonautObject {mode}
+    Select or move by argument. {mode} is one of:
+
+    inner       Select the argument, excluding the comma and padding.
+    outer       Select the argument, including the comma and padding.
+    next        Move to the start of the next argument.
+    previous    Move to the start of the previous argument.
+    beginning   Move to the start of the current argument.
+    end         Move to the end of the current argument.
+
+    A [count] extends `inner` and `outer` over following arguments, and
+    repeats `next` and `previous`. Counts are clamped to the arguments in
+    the range. In Visual mode, `inner` and `outer` replace the selection
+    and movement extends it.
+
+                                                               *:ArgonautSwap*
+:[count]ArgonautSwap {direction}
+    Swap the argument at the cursor with the `next` or `previous` argument.
+    The cursor stays on the moved argument, and [count] moves it several
+    places. Only the argument text is exchanged; the surrounding layout is
+    preserved. The change is undone in a single step.
+
+                                                            *:ArgonautInspect*
+:ArgonautInspect
+    Print the parsed brace range at the cursor, or the reason no range was
+    found. Intended for debugging.
+
+==============================================================================
+5. MAPPINGS                                                *argonaut-mappings*
+
+No mappings are created by default. Example mappings: >lua
+
+    vim.keymap.set('n', '<leader>a', '<cmd>ArgonautToggle<cr>')
+    vim.keymap.set({ 'x', 'o' }, 'ia', '<cmd>ArgonautObject inner<cr>')
+    vim.keymap.set({ 'x', 'o' }, 'aa', '<cmd>ArgonautObject outer<cr>')
+    vim.keymap.set({ 'x', 'o', 'n' }, ']a', '<cmd>ArgonautObject next<cr>')
+    vim.keymap.set({ 'x', 'o', 'n' }, '[a', '<cmd>ArgonautObject previous<cr>')
+    vim.keymap.set('n', '<leader>>', '<cmd>ArgonautSwap next<cr>')
+    vim.keymap.set('n', '<leader><', '<cmd>ArgonautSwap previous<cr>')
+<
+Counts typed before a mapping, such as `d2ia` or `3]a`, are passed to
+the command through |v:count|. |<Cmd>| mappings keep Visual mode; mappings
+using `:<C-U>` also work but end Visual mode first.
+
+==============================================================================
+6. LUA API                                                      *argonaut-api*
+
+Each function returns true when it changed the text or cursor, and false
+otherwise.
+
+setup({opts})                                             |argonaut.setup()|
+    Apply configuration, see |argonaut-configuration|.
+
+reflow({toggle})                                          *argonaut.reflow()*
+    Reformat the range at the cursor as |:ArgonautReflow|, or wrap and
+    unwrap it as |:ArgonautToggle| when {toggle} is true.
+
+fit()                                                        *argonaut.fit()*
+    Same as |:ArgonautFit|.
+
+object({mode} [, {count}])                                *argonaut.object()*
+    Same as |:ArgonautObject|. {count} defaults to 1.
+
+swap({direction} [, {count}])                               *argonaut.swap()*
+    Same as |:ArgonautSwap|. {count} defaults to 1.
+
+inspect()                                                *argonaut.inspect()*
+    Same as |:ArgonautInspect|.
+
+`argonaut.object_modes` and `argonaut.swap_directions` list the valid values
+of {mode} and {direction}.
+
+==============================================================================
+7. PARSING                                                  *argonaut-parsing*
+
+Strings and comments are detected using Vim syntax highlighting, or
+treesitter highlight captures when treesitter highlighting is active. Set
+the buffer's 'filetype' and enable one of them so that delimiters inside
+strings are ignored.
+
+When a treesitter parser is available for the buffer, it decides whether `<`
+and `>` are generic brackets or comparison operators. Otherwise they are
+treated as brackets unless they form operators such as `<=`, `>=` or `->`,
+or no matching bracket exists.
+
+Ranges are left unchanged if they contain comments, malformed nested braces,
+empty arguments (other than a trailing comma), or arguments spanning lines
+outside a nested range. Enable |argonaut-notify| to see the reason.
+
+ vim:tw=78:ts=8:ft=help:norl:

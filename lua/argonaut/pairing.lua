@@ -28,13 +28,59 @@ function Pairing.from_brace(brace)
     end
 end
 
--- Angle brackets double as operators; these forms never delimit a range.
--- Shifts are not listed: '<<' may open a qualified path such as <<T as Trait>::K, V>,
--- and '>>' may close nested generics such as vector<vector<T>>.
+-- Syntax tree nodes enclosing an angle bracket token, by role.
+local angle_operator_nodes = { 'binary', 'comparison', 'shift', 'operator', 'assignment' }
+local angle_bracket_nodes = { 'type_arg', 'type_param', 'template_arg', 'template_param', 'generic', 'bracketed_type' }
+
+local function node_type_matches(node_type, patterns)
+    for _, pattern in ipairs(patterns) do
+        if node_type:find(pattern, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Returns whether treesitter parses an angle bracket as an operator, or nil if unknown.
+local function treesitter_is_operator(cursor)
+    local bufnr = vim.api.nvim_get_current_buf()
+    local ok, node = pcall(function()
+        -- Prefer the highlighter's parser, whose language need not match 'filetype'.
+        local highlighter = vim.treesitter.highlighter.active[bufnr]
+        local parser = highlighter and highlighter.tree or vim.treesitter.get_parser(bufnr)
+        if not parser then
+            return nil
+        end
+        parser:parse()
+        -- The bracket itself is anonymous; the smallest named node is its construct.
+        local row, col = cursor.row - 1, cursor.col - 1
+        return parser:named_node_for_range({ row, col, row, col + 1 }, { ignore_injections = true })
+    end)
+    if not ok or not node then
+        return nil
+    end
+
+    local node_type = node:type():lower()
+    if node_type_matches(node_type, angle_bracket_nodes) then
+        return false
+    elseif node_type_matches(node_type, angle_operator_nodes) then
+        return true
+    end
+end
+
+-- Angle brackets double as operators. Treesitter decides when it recognizes the
+-- construct; otherwise these forms never delimit a range. Shifts are not listed:
+-- '<<' may open a qualified path such as <<T as Trait>::K, V>, and '>>' may close
+-- nested generics such as vector<vector<T>>.
 function Pairing.is_operator(cursor)
     local value = cursor:get_value()
     if value ~= '<' and value ~= '>' then
         return false
+    end
+
+    local operator = treesitter_is_operator(cursor)
+    if operator ~= nil then
+        return operator
     end
 
     local line = vim.fn.getline(cursor.row)

@@ -1,0 +1,38 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        neovim: [v0.9.5, v0.10.4, stable, nightly]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Neovim ${{ matrix.neovim }}
+        env:
+          NEOVIM_VERSION: ${{ matrix.neovim }}
+        run: |
+          base="https://github.com/neovim/neovim/releases/download/$NEOVIM_VERSION"
+          for asset in nvim-linux-x86_64 nvim-linux64; do
+            if curl -fsSL -o nvim.tar.gz "$base/$asset.tar.gz"; then
+              break
+            fi
+          done
+          mkdir -p "$RUNNER_TEMP/nvim"
+          tar -xzf nvim.tar.gz -C "$RUNNER_TEMP/nvim" --strip-components=1
+          rm nvim.tar.gz
+          echo "$RUNNER_TEMP/nvim/bin" >> "$GITHUB_PATH"
+
+      - name: Run tests
+        run: |
+          nvim --version | head -n 1
+          ./test.sh
+
+      - name: Check help tags
+        run: nvim --headless -u NONE -i NONE -c 'try | helptags doc | catch | echo v:exception | cquit 1 | endtry' -c 'qa!'

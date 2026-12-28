@@ -136,19 +136,24 @@ function Param:get_right_padding()
     end
 end
 
-function Param:object(mode)
+function Param:get_first_unpadded_cell()
+    return self.cells[self:get_left_padding() + 1]
+end
+
+function Param:get_last_unpadded_cell()
+    return self.cells[#self.cells - self:get_right_padding()]
+end
+
+-- Count extends selections over following arguments and repeats movements,
+-- stopping at the ends of the range. Returns false and a reason if nothing happens.
+function Param:object(mode, count)
     assert(#self.cells > 0)
+    count = math.max(1, count or 1)
 
+    local params = self.range.params
+    local last_param = params[math.min(#params, self.index + count - 1)]
     local previous_param = self:get_previous()
-    local next_param = self:get_next()
-
-    local get_first_unpadded_cell = function(param)
-        return param.cells[param:get_left_padding() + 1]
-    end
-
-    local get_last_unpadded_cell = function(param)
-        return param.cells[#param.cells - param:get_right_padding()]
-    end
+    local next_param = last_param:get_next()
 
     local start_cursor = Cursor:get_current()
     local stop_cursor = nil
@@ -156,55 +161,61 @@ function Param:object(mode)
 
     if mode == 'inner' then
         select = true
-        start_cursor = get_first_unpadded_cell(self):get_start_cursor()
-        stop_cursor = get_last_unpadded_cell(self):get_stop_cursor()
+        start_cursor = self:get_first_unpadded_cell():get_start_cursor()
+        stop_cursor = last_param:get_last_unpadded_cell():get_stop_cursor()
     elseif mode == 'outer' then
         select = true
         -- Include the preceding comma when possible, otherwise the following one.
         if previous_param then
-            start_cursor = get_last_unpadded_cell(previous_param):get_stop_cursor():get_next()
-            stop_cursor = self.cells[#self.cells]:get_stop_cursor()
+            start_cursor = previous_param:get_last_unpadded_cell():get_stop_cursor():get_next()
+            stop_cursor = last_param.cells[#last_param.cells]:get_stop_cursor()
+        elseif next_param then
+            start_cursor = self:get_first_unpadded_cell():get_start_cursor()
+            stop_cursor = next_param:get_first_unpadded_cell():get_start_cursor():get_previous()
         else
-            if next_param then
-                start_cursor = get_first_unpadded_cell(self):get_start_cursor()
-                stop_cursor = get_first_unpadded_cell(next_param):get_start_cursor():get_previous()
-            else
-                start_cursor = self.range.start_cursor:get_next(true)
-                stop_cursor = self.range.stop_cursor:get_previous(true)
-            end
+            start_cursor = self.range.start_cursor:get_next(true)
+            stop_cursor = self.range.stop_cursor:get_previous(true)
         end
     elseif mode == 'previous' then
-        if previous_param then
-            stop_cursor = get_first_unpadded_cell(previous_param):get_start_cursor()
+        local target = params[math.max(1, self.index - count)]
+        if target == self then
+            return false, 'no previous argument'
         end
+        stop_cursor = target:get_first_unpadded_cell():get_start_cursor()
     elseif mode == 'next' then
-        if next_param then
-            stop_cursor = get_first_unpadded_cell(next_param):get_start_cursor()
+        local target = params[math.min(#params, self.index + count)]
+        if target == self then
+            return false, 'no next argument'
         end
+        stop_cursor = target:get_first_unpadded_cell():get_start_cursor()
     elseif mode == 'beginning' then
-        stop_cursor = get_first_unpadded_cell(self):get_start_cursor()
+        stop_cursor = self:get_first_unpadded_cell():get_start_cursor()
     elseif mode == 'end' then
-        stop_cursor = get_last_unpadded_cell(self):get_stop_cursor()
+        stop_cursor = self:get_last_unpadded_cell():get_stop_cursor()
     else
         assert(false, 'invalid object mode')
     end
 
-    if stop_cursor then
-        local virtualedit_old = vim.o.virtualedit
-        vim.opt.virtualedit = 'onemore'
+    local virtualedit_old = vim.o.virtualedit
+    vim.opt.virtualedit = 'onemore'
 
-        if select then
-            if vim.o.selection == 'exclusive' then
-                -- Cell endpoints are inclusive; Visual selection may exclude its end.
-                stop_cursor = stop_cursor:get_next(true) or stop_cursor
-            end
-            start_cursor:set_current()
-            vim.cmd('normal! v')
+    if select then
+        if vim.o.selection == 'exclusive' then
+            -- Cell endpoints are inclusive; Visual selection may exclude its end.
+            stop_cursor = stop_cursor:get_next(true) or stop_cursor
         end
-
-        stop_cursor:set_current()
-        vim.opt.virtualedit = virtualedit_old
+        -- <Cmd> mappings run in Visual mode; replace the selection instead of ending it.
+        if vim.fn.mode():find('^[vV\22]') then
+            vim.cmd('normal! \027')
+        end
+        start_cursor:set_current()
+        vim.cmd('normal! v')
     end
+
+    -- Movement in Visual mode extends the selection.
+    stop_cursor:set_current()
+    vim.opt.virtualedit = virtualedit_old
+    return true
 end
 
 function Param.new_cursor_cell(cursor)
