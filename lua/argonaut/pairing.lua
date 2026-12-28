@@ -28,6 +28,25 @@ function Pairing.from_brace(brace)
     end
 end
 
+-- Angle brackets double as operators; these forms never delimit a range.
+-- Shifts are not listed: '<<' may open a qualified path such as <<T as Trait>::K, V>,
+-- and '>>' may close nested generics such as vector<vector<T>>.
+function Pairing.is_operator(cursor)
+    local value = cursor:get_value()
+    if value ~= '<' and value ~= '>' then
+        return false
+    end
+
+    local line = vim.fn.getline(cursor.row)
+    local before = line:sub(cursor.col - 1, cursor.col - 1)
+    local after = line:sub(cursor.col + 1, cursor.col + 1)
+    if value == '<' then
+        return after == '='
+    else
+        return after == '=' or before == '-' or before == '='
+    end
+end
+
 function Pairing:get_escaped()
     local escape_func = function(brace_raw)
         if brace_raw == '[' or brace_raw == ']' then
@@ -78,7 +97,7 @@ function Pairing:find_closest(forward, allow_current)
     local ignore_func = function()
         -- During this callback, Vim places the cursor at the candidate match.
         local cursor = Cursor.get_current()
-        if cursor:is_comment() or cursor:is_string() then
+        if cursor:is_comment() or cursor:is_string() or Pairing.is_operator(cursor) then
             return true
         end
 

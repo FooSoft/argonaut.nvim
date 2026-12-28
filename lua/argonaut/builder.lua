@@ -64,7 +64,11 @@ function Builder:endline()
 end
 
 function Builder:output(row_begin, row_end)
-    vim.api.nvim_buf_set_lines(0, row_begin - 1, row_end, true, self.buffer)
+    -- Reflowing an already formatted range must not modify the buffer.
+    local current = vim.api.nvim_buf_get_lines(0, row_begin - 1, row_end, true)
+    if not vim.deep_equal(current, self.buffer) then
+        vim.api.nvim_buf_set_lines(0, row_begin - 1, row_end, true, self.buffer)
+    end
     if self.output_cursor then
         Cursor.new(row_begin + self.output_cursor.row - 1, self.output_cursor.col):set_current()
     end

@@ -8,6 +8,8 @@ local Param   = require('argonaut.param')
 local Range   = { type = 'range' }
 Range.__index = Range
 
+local find_at_cursor
+
 local function find_closest(allow_current)
     local ranges = {}
     for _, brace in pairs({ '(', '[', '{', '<' }) do
@@ -28,14 +30,35 @@ local function find_closest(allow_current)
         end)
         return ranges[1]
     end
+
+    -- A brace under the cursor selects its parent range; without one, use its own.
+    local cursor = Cursor.get_current()
+    local value = cursor:get_value()
+    local pairing = Pairing.from_brace(value)
+    if pairing and not cursor:is_string() and not cursor:is_comment() and not Pairing.is_operator(cursor) then
+        if value == pairing.open then
+            return (find_at_cursor(cursor))
+        end
+
+        local start_cursor = pairing:find_closest(false, true)
+        if start_cursor then
+            return Range.new(start_cursor, cursor, pairing)
+        end
+    end
 end
 
 -- The second return value marks an invalid nested range. Callers must abort
 -- instead of treating its braces and commas as ordinary parent argument text.
-local function find_at_cursor(start_cursor, parent_range)
+function find_at_cursor(start_cursor, parent_range)
     local value = start_cursor:get_value()
     local pairing = Pairing.from_brace(value)
     if pairing and value == pairing.open then
+        -- A comparison or shift operator is argument text, not a nested range.
+        local angle = value == '<'
+        if angle and Pairing.is_operator(start_cursor) then
+            return nil, false
+        end
+
         local cursor_current = Cursor:get_current()
         start_cursor:set_current()
 
@@ -44,15 +67,16 @@ local function find_at_cursor(start_cursor, parent_range)
 
         if not stop_cursor then
             -- An unmatched angle bracket may be a comparison operator.
-            return nil, value ~= '<'
+            return nil, not angle
         end
 
         if parent_range and parent_range.stop_cursor <= stop_cursor then
-            return nil, true
+            -- A comparison may pair with an unrelated '>' after the parent range.
+            return nil, not angle
         end
 
         local range = Range.new(start_cursor, stop_cursor, pairing)
-        return range, range == nil
+        return range, range == nil and not angle
     end
 end
 
@@ -167,6 +191,12 @@ function Range:hit_test(cursor)
         end
     end
 
+    -- So does a trailing comma, along with any padding after it.
+    local last_param = self.params[#self.params]
+    if cursor < self.stop_cursor and not last_param:is_after_cursor(cursor) and not last_param:hit_test(cursor) then
+        cursor = last_param.cells[#last_param.cells - last_param:get_right_padding()]:get_stop_cursor()
+    end
+
     for i, param in pairs(self.params) do
         local trace = param:hit_test(cursor)
         if trace then
@@ -252,9 +282,6 @@ function Range:write(builder, wrapped)
         builder:endline()
         if not last_indent then
             builder:pop_indent()
-        end
-        if pad then
-            builder:write(' ')
         end
     end
     builder:write(self.pairing.close, self.stop_cursor)

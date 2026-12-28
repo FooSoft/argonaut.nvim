@@ -17,7 +17,14 @@ vim.api.nvim_create_user_command(
     function(ctx)
         require('argonaut').object(unpack(ctx.fargs))
     end,
-    { nargs = 1 }
+    {
+        nargs = 1,
+        complete = function(arg_lead)
+            return vim.tbl_filter(function(mode)
+                return vim.startswith(mode, arg_lead)
+            end, require('argonaut').object_modes)
+        end,
+    }
 )
 
 vim.api.nvim_create_user_command(

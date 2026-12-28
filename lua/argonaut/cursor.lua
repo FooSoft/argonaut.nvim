@@ -70,6 +70,65 @@ function Cursor:has_syntax(kind)
             return true
         end
     end
+    return self:has_treesitter_capture(kind)
+end
+
+-- Captures for whole rows, valid until the buffer changes. Querying each
+-- character separately is far too slow for ranges near the parsing limits.
+local capture_cache = {}
+
+local function get_row_captures(bufnr, row)
+    local tick = vim.api.nvim_buf_get_changedtick(bufnr)
+    if capture_cache.bufnr ~= bufnr or capture_cache.tick ~= tick then
+        capture_cache = { bufnr = bufnr, tick = tick, rows = {} }
+    end
+
+    local captures = capture_cache.rows[row]
+    if not captures then
+        local ok
+        ok, captures = pcall(vim.treesitter.get_captures, bufnr, row)
+        captures = ok and captures or {}
+        capture_cache.rows[row] = captures
+    end
+    return captures
+end
+
+local function capture_matches(name, kind)
+    return name == kind or name:sub(1, #kind + 1) == kind .. '.'
+end
+
+-- Treesitter highlighting usually disables regex syntax, leaving synstack empty.
+-- Captures such as @string.escape or @comment.documentation also match.
+function Cursor:has_treesitter_capture(kind)
+    local bufnr = vim.api.nvim_get_current_buf()
+    local highlighter = vim.treesitter.highlighter.active[bufnr]
+    if not highlighter then
+        return false
+    end
+
+    local row, col = self.row - 1, self.col - 1
+    if not vim.treesitter.get_captures then
+        -- Older releases query the last parsed tree, which may predate recent edits.
+        local ok, captures = pcall(function()
+            highlighter.tree:parse()
+            return vim.treesitter.get_captures_at_pos(bufnr, row, col)
+        end)
+        for _, capture in ipairs(ok and captures or {}) do
+            if capture_matches(capture.capture, kind) then
+                return true
+            end
+        end
+        return false
+    end
+
+    for _, capture in ipairs(get_row_captures(bufnr, row)) do
+        -- Captures cover whole nodes, which may extend beyond this position.
+        local after_start = capture.row < row or (capture.row == row and capture.col <= col)
+        local before_end = capture.end_row > row or (capture.end_row == row and capture.end_col > col)
+        if after_start and before_end and capture_matches(capture.capture, kind) then
+            return true
+        end
+    end
     return false
 end
 

@@ -10,10 +10,16 @@ local function reflow(toggle_wrapping)
         return false
     end
 
-    local trace = range:hit_test(Cursor.get_current())
+    local cursor = Cursor.get_current()
+    local trace = range:hit_test(cursor)
     -- Resolve padding to an argument character; the builder tracks its new position
     -- without reparsing output that may exceed the input parsing limits.
-    local source_cursor = trace and range:hit_search(trace, 1) or range.start_cursor
+    local source_cursor = range.start_cursor
+    if trace then
+        source_cursor = range:hit_search(trace, 1)
+    elseif cursor == range.stop_cursor then
+        source_cursor = range.stop_cursor
+    end
 
     local line_first = vim.fn.getline(range.start_cursor.row)
     local line_last = vim.fn.getline(range.stop_cursor.row)
@@ -47,7 +53,17 @@ local function inspect()
     end
 end
 
+local object_modes = { 'inner', 'outer', 'previous', 'next', 'beginning', 'end' }
+
 local function object(mode)
+    if not vim.tbl_contains(object_modes, mode) then
+        vim.notify(
+            string.format('argonaut: invalid object mode %q (expected %s)', tostring(mode), table.concat(object_modes, ', ')),
+            vim.log.levels.ERROR
+        )
+        return
+    end
+
     local range = Range.find_closest(false)
     if range then
         local trace = range:hit_test(Cursor.get_current())
@@ -62,6 +78,7 @@ end
 return {
     inspect = inspect,
     object = object,
+    object_modes = object_modes,
     reflow = reflow,
     setup = Options.setup,
 }

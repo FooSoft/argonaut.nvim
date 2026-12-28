@@ -315,6 +315,96 @@ test('row limits leave distant braces unchanged', function()
     equal(before, lines())
 end)
 
+test('treesitter highlighting protects strings and comments without syntax', function()
+    buffer({ 'foo("a,b", c)' })
+    vim.treesitter.start(0, 'lua')
+    equal('', vim.bo.syntax)
+    toggle({ 'foo(', '  "a,b",', '  c', ')' })
+
+    buffer({ 'foo(a, -- comment', '  b)' })
+    vim.treesitter.start(0, 'lua')
+    local before = lines()
+    equal(false, require('argonaut').reflow(true))
+    equal(before, lines())
+end)
+
+test('padded braces do not offset a wrapped closing brace', function()
+    buffer({ 'foo(a, b)' }, nil, { brace_pad = true })
+    toggle({ 'foo(', '  a,', '  b', ')' })
+    toggle({ 'foo( a, b )' })
+end)
+
+test('comparisons do not pair with an unrelated later angle bracket', function()
+    buffer({ 'foo(a < b, c)', 'x->y' })
+    toggle({ 'foo(', '  a < b,', '  c', ')', 'x->y' })
+end)
+
+test('angle bracket operators are not ranges but generics are', function()
+    buffer({ 'foo(a <= b, c >= d, e << f)' })
+    toggle({ 'foo(', '  a <= b,', '  c >= d,', '  e << f', ')' })
+    buffer({ 'foo(Map<K, List<V>> m, HashMap<<T as Tr>::K, V> n)' })
+    toggle({ 'foo(', '  Map<K, List<V>> m,', '  HashMap<<T as Tr>::K, V> n', ')' })
+end)
+
+test('a trailing comma belongs to the last argument', function()
+    buffer({ 'foo(a, bc,)' }, { 1, 9 })
+    require('argonaut').object('inner')
+    vim.cmd('normal! y')
+    equal('bc', vim.fn.getreg('"'))
+
+    buffer({ 'foo(a, bc,)' }, { 1, 9 })
+    toggle({ 'foo(', '  a,', '  bc', ')' })
+    equal({ 3, 3 }, vim.api.nvim_win_get_cursor(0))
+end)
+
+test('braces of a top-level range select that range', function()
+    buffer({ 'foo(a, b)' }, { 1, 3 })
+    toggle({ 'foo(', '  a,', '  b', ')' })
+    equal({ 1, 3 }, vim.api.nvim_win_get_cursor(0))
+    vim.api.nvim_win_set_cursor(0, { 4, 0 })
+    toggle({ 'foo(a, b)' })
+    equal({ 1, 8 }, vim.api.nvim_win_get_cursor(0))
+end)
+
+test('reflowing a formatted range leaves the buffer unmodified', function()
+    buffer({ 'foo(a, b)' })
+    vim.bo.modified = false
+    equal(true, require('argonaut').reflow(false))
+    equal(false, vim.bo.modified)
+end)
+
+test('object modes select and move between arguments', function()
+    local function run(mode, cursor, expected)
+        buffer({ 'foo(alpha, beta, gamma)' }, cursor)
+        require('argonaut').object(mode)
+        if type(expected) == 'string' then
+            vim.cmd('normal! d')
+            equal({ expected }, lines())
+        else
+            equal(expected, vim.api.nvim_win_get_cursor(0))
+        end
+    end
+    run('outer', { 1, 4 }, 'foo(beta, gamma)')
+    run('outer', { 1, 12 }, 'foo(alpha, gamma)')
+    run('outer', { 1, 18 }, 'foo(alpha, beta)')
+    run('previous', { 1, 12 }, { 1, 4 })
+    run('previous', { 1, 4 }, { 1, 4 })
+    run('next', { 1, 18 }, { 1, 18 })
+    run('beginning', { 1, 13 }, { 1, 11 })
+    run('end', { 1, 11 }, { 1, 14 })
+end)
+
+test('invalid object modes report an error', function()
+    buffer({ 'foo(a, b)' })
+    local notify, message = vim.notify, nil
+    vim.notify = function(msg) message = msg end
+    local ok = pcall(require('argonaut').object, 'bogus')
+    vim.notify = notify
+    equal(true, ok)
+    assert(message and message:find('bogus', 1, true), message)
+    equal({ 'beginning' }, vim.fn.getcompletion('ArgonautObject b', 'cmdline'))
+end)
+
 print(string.format('\n%d passed, %d failed', passed, failed))
 if failed > 0 then
     vim.cmd('cquit 1')

@@ -90,7 +90,8 @@ Foo(
 
 #### `brace_pad`
 
-Specifies which brace types should be padded on the inside with spaces.
+Specifies which brace types should be padded on the inside with spaces. Padding only applies
+to unwrapped ranges.
 
 ```lua
 -- brace_pad = true
@@ -219,8 +220,10 @@ Inspect the parsing and picking state for a brace range (development feature).
 
 ## Parsing
 
-String and comment detection uses Vim syntax highlighting. Enable syntax highlighting
-and set the buffer's file type so delimiters inside strings are recognized correctly.
+String and comment detection uses Vim syntax highlighting, or treesitter highlight
+captures when treesitter highlighting is active for the buffer. Enable one of them and set
+the buffer's file type so delimiters inside strings are recognized correctly. Angle brackets
+are treated as braces only when they do not form operators such as `<=` or `->`.
 Ranges containing comments, malformed nested braces, empty arguments (except a trailing
 comma), or arguments spanning lines outside nested ranges are left unchanged. Reflow
 preserves the wrapping of nested ranges.
