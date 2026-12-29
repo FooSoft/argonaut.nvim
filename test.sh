@@ -2,4 +2,4 @@
 set -eu
 
 cd -- "$(dirname -- "$0")"
-exec nvim -n --headless -u NONE -i NONE -l tests/run.lua
+exec "${NVIM_BIN:-nvim}" -n --headless -u NONE -i NONE -l tests/run.lua

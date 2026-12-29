@@ -2,7 +2,7 @@
 
 Argonaut is a Neovim extension for manipulating function arguments, lists, and dictionaries. It is the successor to ArgWrap, a much more basic extension I created for Vim many years ago. Argonaut has more features, handles edge cases better, and is much easier to work on compared to its predecessor.
 
-![](img/demo.gif)
+![Argonaut demo: swapping arguments, wrapping a table that is too long, deleting an argument and unwrapping it, and toggling a nested call](img/argonaut.gif)
 
 Features include:
 
@@ -267,10 +267,17 @@ preserves the wrapping of nested ranges.
 
 ## Tests
 
-Run the regression suite from the repository root with Neovim:
+Run the regression suite from the repository root with Neovim (`NVIM_BIN` selects the binary):
 
 ```sh
-./test.sh
+make test
 ```
 
 The suite runs in CI against Neovim 0.9, 0.10, stable, and nightly.
+
+## Demo
+
+The GIF above is rendered from `demo/argonaut.cast`. `make demo` updates both: `demo/record.py`
+types into Neovim in a pseudo-terminal and records it, then [agg](https://github.com/asciinema/agg)
+(`AGG=/path/to/agg`) renders the GIF. It needs Python's `pyte`. Keep the terminal 80 columns wide
+so GitHub does not scale the GIF down.
