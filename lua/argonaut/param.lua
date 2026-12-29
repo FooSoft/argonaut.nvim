@@ -169,6 +169,11 @@ function Param:object(mode, count)
         if previous_param then
             start_cursor = previous_param:get_last_unpadded_cell():get_stop_cursor():get_next()
             stop_cursor = last_param.cells[#last_param.cells]:get_stop_cursor()
+            local text_stop_cursor = last_param:get_last_unpadded_cell():get_stop_cursor()
+            -- Padding before a closing brace on its own line would join the brace to this line.
+            if not next_param and stop_cursor.row ~= text_stop_cursor.row then
+                stop_cursor = text_stop_cursor
+            end
         elseif next_param then
             start_cursor = self:get_first_unpadded_cell():get_start_cursor()
             stop_cursor = next_param:get_first_unpadded_cell():get_start_cursor():get_previous()

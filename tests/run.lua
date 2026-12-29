@@ -440,6 +440,18 @@ test('counts extend selections and repeat movement within the range', function()
     run('previous', 2, { 1, 24 }, { 1, 11 })
 end)
 
+test('outer objects keep an indented closing brace on its own line', function()
+    local function run(count, cursor, expected)
+        buffer({ '  x = {', '    a = 1,', '    b = 2,', '    c = 3', '  }' }, cursor)
+        equal(true, require('argonaut').object('outer', count))
+        vim.cmd('normal! d')
+        equal(expected, lines())
+    end
+    run(1, { 4, 4 }, { '  x = {', '    a = 1,', '    b = 2', '  }' })
+    run(2, { 3, 4 }, { '  x = {', '    a = 1', '  }' })
+    run(1, { 3, 4 }, { '  x = {', '    a = 1,', '    c = 3', '  }' })
+end)
+
 test('mappings pass counts and cmd mappings keep visual mode', function()
     buffer({ 'foo(alpha, beta, gamma)' })
     vim.keymap.set('o', 'ia', ':<c-u>ArgonautObject inner<cr>', { buffer = true, silent = true })
