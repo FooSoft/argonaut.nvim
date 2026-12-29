@@ -2,7 +2,7 @@
 
 Argonaut is a Neovim extension for manipulating function arguments, lists, and dictionaries. It is the successor to ArgWrap, a much more basic extension I created for Vim many years ago. Argonaut has more features, handles edge cases better, and is much easier to work on compared to its predecessor.
 
-![Argonaut demo: swapping arguments, wrapping a table that is too long, deleting an argument and unwrapping it, and toggling a nested call](img/argonaut.gif)
+![Argonaut demo: toggling a call and the table nested in it, fitting a long table before and after deleting two of its arguments, and swapping parameters and arguments](img/argonaut.gif)
 
 Features include:
 

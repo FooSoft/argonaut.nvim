@@ -9,7 +9,7 @@ vim.o.ruler = false
 vim.o.laststatus = 0
 vim.o.swapfile = false
 vim.o.expandtab = true
-vim.o.shiftwidth = 4
+vim.o.shiftwidth = 2
 
 vim.api.nvim_create_autocmd('FileType', {
     pattern = 'lua',

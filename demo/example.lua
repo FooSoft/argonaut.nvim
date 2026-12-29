@@ -1,7 +1,6 @@
-local function greet(name, greeting, punctuation)
-    print(string.format('%s, %s%s', greeting, name, punctuation))
+local function open(title, buf)
+  local cfg = { width = 50, height = 9, focusable = false, noautocmd = true, relative = 'win', row = 1, col = 2 }
+  return vim.api.nvim_open_win(buf, true, vim.tbl_extend('force', cfg, { title = title, border = 'rounded' }))
 end
 
-greet('Hello', 'world', '!')
-
-local window = { width = 80, height = 24, title = 'Argonaut, the argument wrangler', border = 'rounded' }
+local win = open('Argonaut', vim.api.nvim_create_buf(false, true))

@@ -11,9 +11,11 @@ pyte (a terminal emulator, pip install pyte) lets the script wait for text
 to appear on screen instead of guessing timings, so the recording is the same
 every time.
 
-The demo: swap two arguments, wrap a long table with :ArgonautFit, move
-between its arguments and delete one with text objects, unwrap it again now
-that it fits, then toggle a call whose string contains a comma.
+The demo: wrap a long call and the table nested in it with :ArgonautToggle,
+then toggle the table back; wrap a long table with :ArgonautFit, delete two
+of its arguments with a counted text object and unwrap it again now that it
+fits; finally reorder parameters and arguments with :ArgonautSwap, including
+an argument that is itself a call.
 """
 
 import fcntl
@@ -33,7 +35,7 @@ import pyte
 
 # 80 columns render (agg, font size 16) about 790px wide, which fits GitHub's
 # README column without scaling.
-COLS, ROWS = 80, 15
+COLS, ROWS = 80, 20
 DEMO = os.path.dirname(os.path.abspath(__file__))
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(DEMO, 'argonaut.cast')
 
@@ -115,26 +117,29 @@ class Recorder:
         os.write(self.fd, data.encode())
         time.sleep(pause)
 
-    def type(self, text, each=0.045):
+    def type(self, text, each=0.035):
         for ch in text:
             self.keys(ch, each)
 
-    def command(self, text, pause=1.6):
+    def command(self, text, pause=1.1):
         """Type an Ex command so it shows in the command line, then run it."""
-        self.keys(':', 0.25)
+        self.keys(':', 0.2)
         self.type(text)
-        time.sleep(0.5)
+        time.sleep(0.35)
         self.keys('\r', pause)
 
-    def normal(self, keys, each=0.4, pause=1.0):
+    def normal(self, keys, each=0.3, pause=0.8):
         """Type Normal mode keys slowly enough for 'showcmd' to show them."""
-        self.keys('\x0c', 0.3)  # <C-L> clears the last command from the command line.
+        self.keys('\x0c', 0.2)  # <C-L> clears the last command from the command line.
         for ch in keys:
             self.keys(ch, each)
         time.sleep(pause)
 
     def snapshot(self, name):
         with open(os.path.join(tempfile.gettempdir(), f'argonaut-demo-{name}.txt'), 'w') as f:
+            with self.lock:
+                cursor = self.screen.cursor
+                f.write(f'cursor at row {cursor.y + 1}, column {cursor.x + 1}\n')
             f.write(self.text() + '\n')
 
     def save(self, path):
@@ -175,40 +180,53 @@ def main():
     r = Recorder()
     r.spawn([nvim, '-u', os.path.join(DEMO, 'init.lua'), '-i', 'NONE', '-n', 'example.lua'], env)
 
-    r.wait("greet('Hello'")
+    r.wait('local win')
     time.sleep(1.2)
 
-    # 1. Swap the arguments of a call into the right order.
-    r.keys('5G', 0.3)
-    r.keys('f\'', 0.6)
+    # 1. Toggle wraps the innermost range at the cursor: first a call, then the
+    # table nested in it. Toggling again unwraps the table.
+    r.keys('3G^', 0.25)
+    r.keys('fb', 0.4)
+    r.command('ArgonautToggle')
+    r.wait('    buf,')
+    r.snapshot('1-wrap-call')
+    r.keys('6G^', 0.25)
+    r.keys('f{w', 0.4)
+    r.command('ArgonautToggle')
+    r.wait('      title = title,')
+    r.snapshot('2-wrap-table')
+    r.command('ArgonautToggle', pause=1.3)
+    r.wait_gone('      title = title,')
+    r.snapshot('3-unwrap-table')
+
+    # 2. The window config is too long for one line: :ArgonautFit wraps it.
+    # ]a moves between arguments and d2aa deletes two, after which the table
+    # fits and :ArgonautFit unwraps it.
+    r.keys('2G^', 0.25)
+    r.keys('fw', 0.4)
+    r.command('ArgonautFit')
+    r.wait('    noautocmd = true,')
+    r.snapshot('4-fit-wrap')
+    r.normal(']a]a', pause=0.4)
+    r.normal('d2aa', pause=1.1)
+    r.wait_gone('noautocmd')
+    r.snapshot('5-delete')
+    r.command('ArgonautFit')
+    r.wait("local cfg = { width = 50, height = 9, relative = 'win', row = 1, col = 2 }")
+    r.snapshot('6-fit-unwrap')
+
+    # 3. Swap the parameters, then the arguments at the call site, one of
+    # which is a call with its own commas.
+    r.keys('1G^', 0.25)
+    r.keys('f(l', 0.4)
     r.command('ArgonautSwap next')
-    r.wait("greet('world', 'Hello', '!')")
-    r.snapshot('1-swap')
-
-    # 2. The table is too long for one line: :ArgonautFit wraps it.
-    r.keys('7G', 0.3)
-    r.keys('fw', 0.6)
-    r.command('ArgonautFit')
-    r.wait("    border = 'rounded'")
-    r.snapshot('2-wrap')
-
-    # 3. Move to the title with ]a and delete it with daa.
-    r.normal(']a]a', pause=0.6)
-    r.normal('daa', pause=1.2)
-    r.wait_gone('wrangler')
-    r.snapshot('3-delete')
-
-    # 4. Now it fits: :ArgonautFit unwraps it.
-    r.command('ArgonautFit')
-    r.wait("{ width = 80, height = 24, border = 'rounded' }")
-    r.snapshot('4-unwrap')
-
-    # 5. Toggle the innermost range; the comma in the string is not split.
-    r.keys('2G', 0.3)
-    r.keys('fg', 0.6)
-    r.command('ArgonautToggle', pause=2.5)
-    r.wait("        '%s, %s%s',")
-    r.snapshot('5-toggle')
+    r.wait('open(buf, title)')
+    r.snapshot('7-swap-params')
+    r.keys('G^', 0.25)
+    r.keys("f'", 0.4)
+    r.command('ArgonautSwap next', pause=0.8)
+    r.wait("open(vim.api.nvim_create_buf(false, true), 'Argonaut')")
+    r.snapshot('8-swap-args')
 
     r.save(OUT)
     r.keys('\x1b:qa!\r')
